@@ -45,6 +45,11 @@ class CreateConversationRequest(BaseModel):
     user_id: str
 
 
+class UpdateConversationRequest(BaseModel):
+    user_id: str
+    title: str
+
+
 def _load_state(user_id: str, db: Session) -> AgentState:
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
@@ -228,6 +233,39 @@ def create_conversation(req: CreateConversationRequest, db: Session = Depends(ge
     )
 
 
+@router.patch("/chat/conversations/{conversation_id}", response_model=ConversationOut)
+def update_conversation(
+    conversation_id: str, req: UpdateConversationRequest, db: Session = Depends(get_db)
+):
+    convo = db.query(Conversation).filter(Conversation.id == conversation_id).first()
+    if not convo or convo.user_id != req.user_id:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+
+    title = req.title.strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="Title cannot be empty")
+
+    convo.title = title[:100]
+    db.commit()
+    db.refresh(convo)
+    return ConversationOut(
+        id=convo.id,
+        title=convo.title,
+        created_at=convo.created_at.isoformat(),
+        updated_at=convo.updated_at.isoformat(),
+    )
+
+
+@router.delete("/chat/conversations/{conversation_id}", status_code=204)
+def delete_conversation(conversation_id: str, user_id: str, db: Session = Depends(get_db)):
+    convo = db.query(Conversation).filter(Conversation.id == conversation_id).first()
+    if not convo or convo.user_id != user_id:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+
+    db.delete(convo)
+    db.commit()
+
+
 @router.get("/chat/conversations/{conversation_id}/messages", response_model=list[MessageOut])
 def get_conversation_messages(conversation_id: str, db: Session = Depends(get_db)):
     convo = db.query(Conversation).filter(Conversation.id == conversation_id).first()
@@ -270,11 +308,24 @@ def chat_endpoint(req: ChatRequest, db: Session = Depends(get_db)):
         raw = req.message.strip()
         convo.title = (raw[:40] + "...") if len(raw) > 40 else raw
 
+    # Load recent history for this conversation before appending the new message
+    history_rows = (
+        db.query(ChatMessage)
+        .filter(ChatMessage.conversation_id == convo.id)
+        .order_by(ChatMessage.created_at.desc())
+        .limit(20)
+        .all()
+    )
+    history_messages = [
+        AIMessage(content=m.content) if m.role == "ai" else HumanMessage(content=m.content)
+        for m in reversed(history_rows)
+    ]
+
     # Persist human message
     db.add(ChatMessage(conversation_id=convo.id, role="human", content=req.message))
 
     state = _load_state(req.user_id, db)
-    state["messages"] = [HumanMessage(content=req.message)]
+    state["messages"] = history_messages + [HumanMessage(content=req.message)]
 
     result = agent_app.invoke(state)
 

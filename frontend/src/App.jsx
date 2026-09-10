@@ -75,6 +75,9 @@ export default function App() {
                   activeConversationId={activeConversationId}
                   onSelectConversation={(convo) => setActiveConversationId(convo.id)}
                   onNewChat={(convo) => setActiveConversationId(convo.id)}
+                  onConversationDeleted={(id) => {
+                    if (id === activeConversationId) setActiveConversationId(null)
+                  }}
                 />
                 <Chat
                   userId={userId}

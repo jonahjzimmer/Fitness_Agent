@@ -3,6 +3,7 @@ import re
 import json
 from anthropic import Anthropic
 from agent.state import AgentState
+from agent.config import CLAUDE_MODEL, extract_text, format_message_history
 
 client = Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
 
@@ -81,7 +82,11 @@ def run(state: AgentState) -> AgentState:
     if plan_lines:
         workout_plan_context = "Current weekly workout plan:\n" + "\n".join(plan_lines) + "\n"
 
+    conversation_history = format_message_history(state.get("messages", []))
+    conversation_context = f"Recent conversation:\n{conversation_history}\n" if conversation_history else ""
+
     context = (
+        f"{conversation_context}"
         f"{workout_plan_context}"
         f"Daily calorie target: {goal.get('daily_calorie_target', 'not set')}\n"
         f"Protein target: {goal.get('daily_protein_target_g', 'not set')}g\n"
@@ -91,13 +96,14 @@ def run(state: AgentState) -> AgentState:
     )
 
     response = client.messages.create(
-        model="claude-sonnet-4-20250514",
+        model=CLAUDE_MODEL,
         max_tokens=600,
         system=SYSTEM_PROMPT,
+        thinking={"type": "disabled"},
         messages=[{"role": "user", "content": f"{context}\nUser message: {last_message}"}],
     )
 
-    raw = response.content[0].text.strip()
+    raw = extract_text(response).strip()
     parsed = None
 
     # Tier 1: clean JSON (expected path after prompt fix)

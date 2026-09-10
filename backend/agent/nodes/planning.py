@@ -2,6 +2,7 @@ import os
 import json
 from anthropic import Anthropic
 from agent.state import AgentState
+from agent.config import CLAUDE_MODEL, extract_text
 
 client = Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
 
@@ -108,13 +109,14 @@ def _run_onboarding(state: AgentState, last_message: str, existing_goal: dict) -
     })
 
     response = client.messages.create(
-        model="claude-sonnet-4-20250514",
+        model=CLAUDE_MODEL,
         max_tokens=600,
         system=ONBOARDING_SYSTEM_PROMPT,
+        thinking={"type": "disabled"},
         messages=[{"role": "user", "content": user_content}],
     )
 
-    raw = response.content[0].text.strip()
+    raw = extract_text(response).strip()
     try:
         if raw.startswith("```"):
             raw = raw.split("```")[1]
@@ -156,13 +158,14 @@ def _run_plan_generation(state: AgentState, last_message: str, existing_plan: di
     context += f"Existing plan: {json.dumps(existing_plan)}\n" if existing_plan else ""
 
     response = client.messages.create(
-        model="claude-sonnet-4-20250514",
+        model=CLAUDE_MODEL,
         max_tokens=2000,
         system=PLAN_GENERATION_SYSTEM_PROMPT,
+        thinking={"type": "disabled"},
         messages=[{"role": "user", "content": f"{context}\nUser message: {last_message}"}],
     )
 
-    raw = response.content[0].text.strip()
+    raw = extract_text(response).strip()
     try:
         if raw.startswith("```"):
             raw = raw.split("```")[1]
