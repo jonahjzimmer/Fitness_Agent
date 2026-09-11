@@ -58,6 +58,14 @@ export default function Dashboard({ userId }) {
   const [modalOpen, setModalOpen] = useState(false)
 
   useEffect(() => {
+    if (!userId) return
+    // Fire-and-forget: pulls in any new Strava activities before we load the dashboard data.
+    // Ignored on failure (e.g. user hasn't connected Strava) — the backend also debounces
+    // repeat calls, so this is safe to run on every dashboard load.
+    axios.post(`${API}/strava/sync`, { user_id: userId }).catch(() => {})
+  }, [userId])
+
+  useEffect(() => {
     Promise.all([
       axios.get(`${API}/users/${userId}/progress`),
       axios.get(`${API}/users/${userId}/logs`),

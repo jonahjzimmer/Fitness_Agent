@@ -32,9 +32,10 @@ function DayDetailModal({ isoDate, workouts, onClose }) {
               <div key={i} className="bg-gray-100 rounded-xl p-4">
                 <div className="flex justify-between items-start mb-2">
                   <p className="font-semibold text-brand-500">{w.type || 'Workout'}</p>
-                  {w.duration_min && (
-                    <span className="text-xs text-gray-400">{w.duration_min} min</span>
-                  )}
+                  <span className="text-xs text-gray-400 text-right">
+                    {w.duration_min && <div>{w.duration_min} min</div>}
+                    {w.distance_km && <div>{w.distance_km} km</div>}
+                  </span>
                 </div>
                 {w.exercises_completed?.length > 0 && (
                   <ul className="flex flex-col gap-1 mt-1">

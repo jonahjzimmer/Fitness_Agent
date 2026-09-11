@@ -23,6 +23,9 @@ class User(Base):
     daily_logs = relationship("DailyLog", back_populates="user", cascade="all, delete-orphan")
     weekly_summaries = relationship("WeeklySummary", back_populates="user", cascade="all, delete-orphan")
     conversations = relationship("Conversation", back_populates="user", cascade="all, delete-orphan")
+    strava_account = relationship(
+        "StravaAccount", back_populates="user", uselist=False, cascade="all, delete-orphan"
+    )
 
 
 class Plan(Base):
@@ -86,6 +89,21 @@ class Conversation(Base):
         cascade="all, delete-orphan",
         order_by="ChatMessage.created_at",
     )
+
+
+class StravaAccount(Base):
+    __tablename__ = "strava_accounts"
+
+    id = Column(String, primary_key=True, default=gen_uuid)
+    user_id = Column(String, ForeignKey("users.id"), nullable=False, unique=True)
+    strava_athlete_id = Column(String, nullable=False)
+    access_token = Column(String, nullable=False)
+    refresh_token = Column(String, nullable=False)
+    expires_at = Column(Integer, nullable=False)  # unix timestamp, per Strava's token response
+    last_synced_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    user = relationship("User", back_populates="strava_account")
 
 
 class ChatMessage(Base):

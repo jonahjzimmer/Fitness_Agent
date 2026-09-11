@@ -26,6 +26,10 @@ services:
     environment:
       DATABASE_URL: postgresql://fitness_agent:fitness_agent@postgres:5432/fitness_agent
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      STRAVA_CLIENT_ID: ${STRAVA_CLIENT_ID}
+      STRAVA_CLIENT_SECRET: ${STRAVA_CLIENT_SECRET}
+      STRAVA_REDIRECT_URI: http://localhost:8000/strava/callback
+      FRONTEND_URL: http://localhost:5173
     depends_on:
       postgres:
         condition: service_healthy

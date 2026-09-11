@@ -4,6 +4,7 @@ import Chat from './components/Chat'
 import Dashboard from './components/Dashboard'
 import Login from './components/Login'
 import ChatSidebar from './components/ChatSidebar'
+import Settings from './components/Settings'
 
 export default function App() {
   const [userId, setUserId] = useState(() => localStorage.getItem('userId'))
@@ -52,6 +53,14 @@ export default function App() {
           >
             Dashboard
           </NavLink>
+          <NavLink
+            to="/settings"
+            className={({ isActive }) =>
+              isActive ? 'text-brand-500 font-medium' : 'text-gray-500 hover:text-gray-900'
+            }
+          >
+            Settings
+          </NavLink>
         </nav>
         <div className="flex items-center gap-3 text-sm">
           <span className="text-gray-500">{userName}</span>
@@ -89,6 +98,7 @@ export default function App() {
             }
           />
           <Route path="/dashboard" element={<Dashboard userId={userId} />} />
+          <Route path="/settings" element={<Settings userId={userId} />} />
         </Routes>
       </main>
     </div>

@@ -154,6 +154,7 @@ def get_workout_calendar(
                 {
                     "type": w.get("entry", {}).get("type") or w.get("entry", {}).get("workout_type", "Workout"),
                     "duration_min": w.get("entry", {}).get("duration_min"),
+                    "distance_km": w.get("entry", {}).get("distance_km"),
                     "exercises_completed": w.get("entry", {}).get("exercises_completed", []),
                     "notes": w.get("entry", {}).get("notes", ""),
                 }

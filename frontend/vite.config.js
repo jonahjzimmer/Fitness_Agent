@@ -10,6 +10,7 @@ export default defineConfig({
       '/chat': 'http://backend:8000',
       '/users': 'http://backend:8000',
       '/health': 'http://backend:8000',
+      '/strava': 'http://backend:8000',
     },
   },
 })
