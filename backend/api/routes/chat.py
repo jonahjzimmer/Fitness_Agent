@@ -8,6 +8,7 @@ from db.session import get_db
 from db.models import User, Plan, DailyLog, WeeklySummary, Conversation, ChatMessage
 from agent.graph import app as agent_app
 from agent.state import AgentState
+from api.dates import week_start as week_start_for
 
 router = APIRouter()
 
@@ -56,7 +57,7 @@ def _load_state(user_id: str, db: Session) -> AgentState:
         raise HTTPException(status_code=404, detail="User not found")
 
     today = date.today()
-    week_start = today.replace(day=today.day - today.weekday())
+    week_start = week_start_for(today)
 
     plan = (
         db.query(Plan)
@@ -113,7 +114,7 @@ def _load_state(user_id: str, db: Session) -> AgentState:
 
 def _persist_state(user_id: str, result: AgentState, db: Session):
     today = date.today()
-    week_start = today.replace(day=today.day - today.weekday())
+    week_start = week_start_for(today)
 
     # Update user goal if changed
     if result.get("goal"):

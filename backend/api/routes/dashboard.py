@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from db.session import get_db
 from db.models import User, Plan, DailyLog, WeeklySummary
+from api.dates import week_start as week_start_for
 
 router = APIRouter()
 
@@ -39,7 +40,7 @@ def get_progress(user_id: str, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="User not found")
 
     today = date.today()
-    week_start = today.replace(day=today.day - today.weekday())
+    week_start = week_start_for(today)
 
     plan = (
         db.query(Plan)
