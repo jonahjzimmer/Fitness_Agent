@@ -51,6 +51,30 @@ class UpdateConversationRequest(BaseModel):
     title: str
 
 
+def workout_history(user_id: str, db: Session, days: int = 30) -> list[dict]:
+    """Daily logs from the past `days` days (excluding today), oldest first."""
+    today = date.today()
+    logs = (
+        db.query(DailyLog)
+        .filter(
+            DailyLog.user_id == user_id,
+            DailyLog.date >= today - timedelta(days=days),
+            DailyLog.date < today,
+        )
+        .order_by(DailyLog.date.asc())
+        .all()
+    )
+    return [
+        {
+            "date": str(log.date),
+            "workouts": log.workouts or [],
+            "calories": log.calories or 0,
+            "macros": log.macros or {},
+        }
+        for log in logs
+    ]
+
+
 def _load_state(user_id: str, db: Session) -> AgentState:
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
@@ -78,27 +102,6 @@ def _load_state(user_id: str, db: Session) -> AgentState:
         .first()
     )
 
-    thirty_days_ago = today - timedelta(days=30)
-    historical_logs = (
-        db.query(DailyLog)
-        .filter(
-            DailyLog.user_id == user_id,
-            DailyLog.date >= thirty_days_ago,
-            DailyLog.date < today,
-        )
-        .order_by(DailyLog.date.asc())
-        .all()
-    )
-    workout_history = [
-        {
-            "date": str(log.date),
-            "workouts": log.workouts or [],
-            "calories": log.calories or 0,
-            "macros": log.macros or {},
-        }
-        for log in historical_logs
-    ]
-
     return AgentState(
         messages=[],
         user_id=user_id,
@@ -106,7 +109,7 @@ def _load_state(user_id: str, db: Session) -> AgentState:
         goal=user.goal or {},
         daily_log=(daily_log.meals or []) + (daily_log.workouts or []) if daily_log else [],
         weekly_summary=weekly_summary.summary if weekly_summary else {},
-        workout_history=workout_history,
+        workout_history=workout_history(user_id, db),
         next_node="",
         response=None,
     )

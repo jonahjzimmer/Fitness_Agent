@@ -3,7 +3,7 @@ import json
 from datetime import date
 from anthropic import Anthropic
 from agent.state import AgentState
-from agent.config import CLAUDE_MODEL, extract_text, format_message_history
+from agent.config import CLAUDE_MODEL, extract_text, format_message_history, format_workout_history
 
 client = Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
 
@@ -45,24 +45,7 @@ def run(state: AgentState) -> AgentState:
         json.dumps(todays_planned_workout) if todays_planned_workout else "No workout scheduled today (rest day)."
     )
 
-    # Build human-readable workout history
-    history_lines = []
-    for entry in workout_history:
-        for w in entry.get("workouts", []):
-            ex = w.get("entry", w)
-            if not isinstance(ex, dict):
-                continue
-            workout_type = ex.get("type", "workout")
-            exercises = ex.get("exercises_completed", [])
-            duration = ex.get("duration_min", "")
-            if exercises:
-                history_lines.append(
-                    f"{entry['date']}: {workout_type} ({duration}min) - {', '.join(exercises)}"
-                )
-            else:
-                history_lines.append(f"{entry['date']}: {workout_type} ({duration}min)")
-
-    history_text = "\n".join(history_lines) if history_lines else "No historical workouts recorded."
+    history_text = format_workout_history(workout_history)
     conversation_history = format_message_history(state.get("messages", []))
     conversation_context = f"Recent conversation:\n{conversation_history}\n\n" if conversation_history else ""
 

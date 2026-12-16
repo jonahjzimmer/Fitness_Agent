@@ -1,10 +1,17 @@
 import os
 import json
+import logging
+from datetime import date
 from anthropic import Anthropic
 from agent.state import AgentState
-from agent.config import CLAUDE_MODEL, extract_text
+from agent.config import CLAUDE_MODEL, extract_text, format_workout_history
 
 client = Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
+logger = logging.getLogger(__name__)
+
+PLAN_UPDATE_FAILED_MESSAGE = (
+    "Sorry, I couldn't update your plan just now. Your current plan is unchanged — please try again."
+)
 
 ONBOARDING_SYSTEM_PROMPT = """You are a friendly fitness coach onboarding a new user.
 Your job is to collect the information needed to build a great personalized plan.
@@ -97,6 +104,20 @@ def _has_enough_info(goal: dict) -> bool:
     return all(goal.get(f) for f in CRITICAL_FIELDS)
 
 
+def _parse_json(raw: str) -> dict | None:
+    """Parse a model reply as JSON, tolerating ```json fences."""
+    raw = raw.strip()
+    if raw.startswith("```"):
+        raw = raw.split("```")[1]
+        if raw.startswith("json"):
+            raw = raw[4:]
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
 def _run_onboarding(state: AgentState, last_message: str, existing_goal: dict) -> AgentState:
     known = {k: existing_goal.get(k) for k in (
         "fitness_goal", "experience_level", "workouts_per_week", "equipment",
@@ -116,14 +137,8 @@ def _run_onboarding(state: AgentState, last_message: str, existing_goal: dict) -
         messages=[{"role": "user", "content": user_content}],
     )
 
-    raw = extract_text(response).strip()
-    try:
-        if raw.startswith("```"):
-            raw = raw.split("```")[1]
-            if raw.startswith("json"):
-                raw = raw[4:]
-        parsed = json.loads(raw)
-    except json.JSONDecodeError:
+    parsed = _parse_json(extract_text(response))
+    if parsed is None:
         # Graceful degradation — don't mutate state, ask a safe opener
         return {**state, "response": "Let's get you started! What is your main fitness goal — for example, lose weight, build muscle, or improve your general fitness?"}
 
@@ -159,21 +174,21 @@ def _run_plan_generation(state: AgentState, last_message: str, existing_plan: di
 
     response = client.messages.create(
         model=CLAUDE_MODEL,
-        max_tokens=2000,
+        max_tokens=8000,
         system=PLAN_GENERATION_SYSTEM_PROMPT,
         thinking={"type": "disabled"},
         messages=[{"role": "user", "content": f"{context}\nUser message: {last_message}"}],
     )
 
     raw = extract_text(response).strip()
-    try:
-        if raw.startswith("```"):
-            raw = raw.split("```")[1]
-            if raw.startswith("json"):
-                raw = raw[4:]
-        parsed = json.loads(raw)
-    except json.JSONDecodeError:
-        return {**state, "response": raw}
+    if response.stop_reason == "max_tokens":
+        logger.warning("Plan generation hit max_tokens; output truncated (%d chars)", len(raw))
+        return {**state, "response": PLAN_UPDATE_FAILED_MESSAGE}
+
+    parsed = _parse_json(raw)
+    if parsed is None:
+        logger.warning("Plan generation returned unparseable JSON: %s", raw[:2000])
+        return {**state, "response": PLAN_UPDATE_FAILED_MESSAGE}
 
     updated_state = {**state}
     if "goal" in parsed:
@@ -188,6 +203,40 @@ def _run_plan_generation(state: AgentState, last_message: str, existing_plan: di
     updated_state["response"] = parsed.get("response", "Your plan has been updated!")
 
     return updated_state
+
+
+def generate_weekly_plan(goal: dict, previous_plan: dict, history: list, week_start: date) -> dict | None:
+    """Build a fresh weekly plan for a new week from the goal, last plan, and logged workouts.
+
+    Returns the parsed model output ({response, goal, workout_plan, meal_plan}) or None on failure.
+    """
+    content = (
+        f"It's a new week starting {week_start.strftime('%A %B %d, %Y')}. Design this week's plan.\n"
+        "You are free to redesign the split and exercises. Base the new plan on the user's goal, "
+        "what was planned vs. what they actually completed, and the strength progression shown in "
+        "their workout history (e.g. increase weights or volume where they progressed, simplify "
+        "or rebalance where they missed sessions). In \"response\", briefly tell the user what "
+        "changed from last week and why.\n\n"
+        f"User's goal and profile: {json.dumps(goal)}\n\n"
+        f"Last plan: {json.dumps(previous_plan) if previous_plan else 'none'}\n\n"
+        f"Workout history (recent):\n{format_workout_history(history)}\n"
+    )
+
+    try:
+        response = client.messages.create(
+            model=CLAUDE_MODEL,
+            max_tokens=8000,
+            system=PLAN_GENERATION_SYSTEM_PROMPT,
+            thinking={"type": "disabled"},
+            messages=[{"role": "user", "content": content}],
+        )
+    except Exception:
+        return None
+
+    parsed = _parse_json(extract_text(response))
+    if not parsed or not isinstance(parsed.get("workout_plan"), dict):
+        return None
+    return parsed
 
 
 def run(state: AgentState) -> AgentState:

@@ -2,7 +2,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from db.session import init_db
-from api.routes import chat, dashboard, strava
+from api.routes import chat, dashboard, strava, plans
 
 
 @asynccontextmanager
@@ -24,6 +24,7 @@ app.add_middleware(
 app.include_router(chat.router)
 app.include_router(dashboard.router)
 app.include_router(strava.router)
+app.include_router(plans.router)
 
 
 @app.get("/health")

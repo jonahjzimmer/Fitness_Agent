@@ -1,15 +1,53 @@
-import { useState } from 'react'
-import { Routes, Route, NavLink } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { Routes, Route, NavLink, useNavigate } from 'react-router-dom'
+import axios from 'axios'
 import Chat from './components/Chat'
 import Dashboard from './components/Dashboard'
 import Login from './components/Login'
 import ChatSidebar from './components/ChatSidebar'
 import Settings from './components/Settings'
 
+const API = import.meta.env.VITE_API_URL || ''
+
 export default function App() {
   const [userId, setUserId] = useState(() => localStorage.getItem('userId'))
   const [userName, setUserName] = useState(() => localStorage.getItem('userName') || '')
   const [activeConversationId, setActiveConversationId] = useState(null)
+  // null | { status: 'generating', weekStart } | { status: 'error' }
+  const [planRefresh, setPlanRefresh] = useState(null)
+  const planCheckedFor = useRef(null)
+  const navigate = useNavigate()
+
+  // On login / app load: if it's a new week with no plan yet, build one automatically.
+  useEffect(() => {
+    if (!userId || planCheckedFor.current === userId) return
+    planCheckedFor.current = userId // guards against StrictMode's double effect run
+    setPlanRefresh(null)
+
+    let cancelled = false
+    async function ensureWeeklyPlan() {
+      try {
+        const { data: status } = await axios.get(`${API}/users/${userId}/plan/weekly-status`)
+        if (!status.needs_plan || cancelled) return
+
+        setPlanRefresh({ status: 'generating', weekStart: status.week_start })
+        setActiveConversationId(null)
+        navigate('/')
+
+        const { data } = await axios.post(`${API}/users/${userId}/plan/weekly`)
+        if (cancelled) return
+        if (data.status === 'created') setActiveConversationId(data.conversation_id)
+        setPlanRefresh(null)
+      } catch {
+        if (!cancelled) setPlanRefresh((prev) => (prev ? { status: 'error' } : null))
+      }
+    }
+    ensureWeeklyPlan()
+    return () => {
+      // Only cancel on a real user switch, not StrictMode's simulated unmount.
+      if (planCheckedFor.current !== userId) cancelled = true
+    }
+  }, [userId, navigate])
 
   function handleLogin(id, name) {
     localStorage.setItem('userId', id)
@@ -25,6 +63,8 @@ export default function App() {
     setUserId(null)
     setUserName('')
     setActiveConversationId(null)
+    setPlanRefresh(null)
+    planCheckedFor.current = null
   }
 
   if (!userId) {
@@ -93,6 +133,7 @@ export default function App() {
                   userName={userName}
                   conversationId={activeConversationId}
                   onConversationCreated={(id) => setActiveConversationId(id)}
+                  planRefresh={planRefresh}
                 />
               </div>
             }

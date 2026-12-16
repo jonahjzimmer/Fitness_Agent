@@ -15,7 +15,16 @@ const SUGGESTIONS = [
   'How am I tracking toward my goal?',
 ]
 
-export default function Chat({ userId, userName, conversationId, onConversationCreated }) {
+function formatWeekStart(iso) {
+  // Parse YYYY-MM-DD as a local date (new Date(iso) would treat it as UTC midnight).
+  const [y, m, d] = iso.split('-').map(Number)
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+}
+
+export default function Chat({ userId, userName, conversationId, onConversationCreated, planRefresh }) {
+  const generatingPlan = planRefresh?.status === 'generating'
+  const [refreshErrorDismissed, setRefreshErrorDismissed] = useState(false)
+  useEffect(() => setRefreshErrorDismissed(false), [planRefresh])
   const [messages, setMessages] = useState([INITIAL_MESSAGE])
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
@@ -49,11 +58,12 @@ export default function Chat({ userId, userName, conversationId, onConversationC
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages, loading])
+  }, [messages, loading, planRefresh])
 
   async function sendMessage(text) {
     const userMsg = text || input.trim()
-    if (!userMsg || loading) return
+    if (!userMsg || loading || generatingPlan) return
+    setRefreshErrorDismissed(true)
     setInput('')
     setMessages((prev) => [...prev, { role: 'user', content: userMsg }])
     setLoading(true)
@@ -123,11 +133,33 @@ export default function Chat({ userId, userName, conversationId, onConversationC
             </div>
           </div>
         )}
+        {generatingPlan && (
+          <>
+            <div className="flex justify-start">
+              <div className="max-w-[80%] bg-gray-100 text-gray-900 rounded-2xl rounded-bl-sm px-4 py-3 text-sm leading-relaxed">
+                New week! I'm building your plan for the week of {formatWeekStart(planRefresh.weekStart)} based
+                on your goals and last week's workouts.
+              </div>
+            </div>
+            <div className="flex justify-start">
+              <div className="bg-gray-100 rounded-2xl rounded-bl-sm px-4 py-3 text-sm text-gray-500">
+                <span className="animate-pulse">Thinking...</span>
+              </div>
+            </div>
+          </>
+        )}
+        {planRefresh?.status === 'error' && !refreshErrorDismissed && (
+          <div className="flex justify-start">
+            <div className="max-w-[80%] bg-red-50 text-red-600 rounded-2xl rounded-bl-sm px-4 py-3 text-sm leading-relaxed">
+              I couldn't build this week's plan automatically. Ask me for a new plan to try again.
+            </div>
+          </div>
+        )}
         <div ref={bottomRef} />
       </div>
 
       {/* Suggestion chips — only show at start */}
-      {messages.length === 1 && (
+      {messages.length === 1 && !generatingPlan && (
         <div className="flex flex-wrap gap-2">
           {SUGGESTIONS.map((s) => (
             <button
@@ -153,13 +185,13 @@ export default function Chat({ userId, userName, conversationId, onConversationC
           type="text"
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder="Message FitAgent..."
+          placeholder={generatingPlan ? 'Building your weekly plan...' : 'Message FitAgent...'}
           className="flex-1 bg-white border border-gray-200 rounded-xl px-4 py-3 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:border-brand-500 transition-colors"
-          disabled={loading}
+          disabled={loading || generatingPlan}
         />
         <button
           type="submit"
-          disabled={!input.trim() || loading}
+          disabled={!input.trim() || loading || generatingPlan}
           className="bg-brand-600 hover:bg-brand-700 disabled:bg-gray-200 disabled:text-gray-400 text-white rounded-xl px-5 py-3 text-sm font-medium transition-colors"
         >
           Send

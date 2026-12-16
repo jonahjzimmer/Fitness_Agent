@@ -6,6 +6,8 @@ export default defineConfig({
   server: {
     host: '0.0.0.0',
     port: 5173,
+    // Docker on Windows doesn't forward file-change events into the container, so poll instead.
+    watch: { usePolling: true, interval: 300 },
     proxy: {
       '/chat': 'http://backend:8000',
       '/users': 'http://backend:8000',
