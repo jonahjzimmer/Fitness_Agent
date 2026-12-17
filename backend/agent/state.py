@@ -10,5 +10,6 @@ class AgentState(TypedDict):
     daily_log: list             # today's meals and workouts
     weekly_summary: dict        # aggregated weekly progress
     workout_history: list        # past 30 days of daily logs [{date, workouts, calories, macros}]
+    backdated_entry: Optional[dict]  # {"date": "YYYY-MM-DD", "log_type", "entry"} for a log not on today
     next_node: str              # routing decision
     response: Optional[str]     # final response to return to user

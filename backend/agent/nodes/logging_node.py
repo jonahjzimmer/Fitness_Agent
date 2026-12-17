@@ -1,6 +1,7 @@
 import os
 import re
 import json
+from datetime import date, timedelta
 from anthropic import Anthropic
 from agent.state import AgentState
 from agent.config import CLAUDE_MODEL, extract_text, format_message_history
@@ -14,6 +15,7 @@ Parse the user's message and extract meal or workout information. When the user 
 Output this exact JSON structure:
 {
   "response": "Logged! Here's what I recorded...",
+  "log_date": "YYYY-MM-DD",
   "log_type": "meal" or "workout",
   "entry": {
     // For meals:
@@ -39,9 +41,46 @@ Output this exact JSON structure:
 
 Estimate nutrition values based on typical serving sizes when exact amounts aren't given.
 Add the new entry to the running daily totals from the context provided.
+
+Choosing "log_date" — use the date reference in the context, never guess:
+- No date mentioned → today's date.
+- "yesterday" / "last night" → yesterday's date.
+- A bare weekday ("Monday", "on Saturday") → the most recent date with that weekday, today included.
+- An explicit date ("the 12th", "Dec 3") → the most recent past date that matches.
+- If log_date is not today, the "response" must name the day, e.g. "Logged for Monday, Dec 14: ...".
+- A named scheduled workout ("Monday's workout") still uses the workout plan to fill in exercises.
+- "daily_totals" only matters for today; for other dates just echo the new entry's values.
 """
 
 DAYS = {"monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"}
+MAX_BACKDATE_DAYS = 365
+
+
+def _date_reference(today: date) -> str:
+    """Explicit list of recent dates so the model doesn't have to do calendar math."""
+    recent = []
+    for i in range(1, 8):
+        d = today - timedelta(days=i)
+        label = f"{d.strftime('%A')} {d.isoformat()}"
+        if i == 1:
+            label += " (yesterday)"
+        recent.append(label)
+    return f"Today: {today.strftime('%A')} {today.isoformat()}\nRecent dates: {', '.join(recent)}\n"
+
+
+def _resolve_log_date(raw, today: date) -> tuple[date | None, str | None]:
+    """Validate the model's log_date. Returns (date, None) or (None, clarifying message)."""
+    if not raw:
+        return today, None
+    try:
+        log_date = date.fromisoformat(str(raw)[:10])
+    except ValueError:
+        return today, None
+    if log_date > today:
+        return None, "I can't log entries for future dates. Which day did you mean?"
+    if (today - log_date).days > MAX_BACKDATE_DAYS:
+        return None, "That's more than a year ago, so I can't log it. Which day did you mean?"
+    return log_date, None
 
 
 def run(state: AgentState) -> AgentState:
@@ -85,8 +124,10 @@ def run(state: AgentState) -> AgentState:
     conversation_history = format_message_history(state.get("messages", []))
     conversation_context = f"Recent conversation:\n{conversation_history}\n" if conversation_history else ""
 
+    today = date.today()
     context = (
         f"{conversation_context}"
+        f"{_date_reference(today)}"
         f"{workout_plan_context}"
         f"Daily calorie target: {goal.get('daily_calorie_target', 'not set')}\n"
         f"Protein target: {goal.get('daily_protein_target_g', 'not set')}g\n"
@@ -133,14 +174,26 @@ def run(state: AgentState) -> AgentState:
     if parsed is None:
         return {**state, "response": "I had trouble logging that. Could you rephrase?"}
 
+    log_date, clarification = _resolve_log_date(parsed.get("log_date"), today)
+    if clarification:
+        return {**state, "response": clarification}
+
     new_entry = {
         "log_type": parsed.get("log_type", "meal"),
         "entry": parsed.get("entry", {}),
     }
-    updated_log = daily_log + [new_entry]
+    response_text = parsed.get("response", "Logged!")
+
+    if log_date != today:
+        # Saved to that date's DailyLog by _persist_state; today's log is untouched.
+        return {
+            **state,
+            "backdated_entry": {"date": log_date.isoformat(), **new_entry},
+            "response": response_text,
+        }
 
     return {
         **state,
-        "daily_log": updated_log,
-        "response": parsed.get("response", "Logged!"),
+        "daily_log": daily_log + [new_entry],
+        "response": response_text,
     }

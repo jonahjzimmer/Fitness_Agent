@@ -110,9 +110,42 @@ def _load_state(user_id: str, db: Session) -> AgentState:
         daily_log=(daily_log.meals or []) + (daily_log.workouts or []) if daily_log else [],
         weekly_summary=weekly_summary.summary if weekly_summary else {},
         workout_history=workout_history(user_id, db),
+        backdated_entry=None,
         next_node="",
         response=None,
     )
+
+
+def _meal_totals(meals: list) -> tuple[int, dict]:
+    """Total calories and macros across meal entries."""
+    def total(key):
+        return sum(e.get("entry", {}).get(key) or 0 for e in meals)
+
+    macros = {
+        "protein": total("estimated_protein_g"),
+        "carbs": total("estimated_carbs_g"),
+        "fat": total("estimated_fat_g"),
+    }
+    return total("estimated_calories"), macros
+
+
+def _append_log_entry(user_id: str, log_date: date, entry: dict, db: Session):
+    """Append one meal/workout entry to the DailyLog for log_date, creating it if needed."""
+    log = (
+        db.query(DailyLog)
+        .filter(DailyLog.user_id == user_id, DailyLog.date == log_date)
+        .first()
+    )
+    if not log:
+        log = DailyLog(user_id=user_id, date=log_date, meals=[], workouts=[])
+        db.add(log)
+
+    # Reassign (not .append) so SQLAlchemy detects the JSONB change.
+    if entry.get("log_type") == "workout":
+        log.workouts = (log.workouts or []) + [entry]
+    else:
+        log.meals = (log.meals or []) + [entry]
+    log.calories, log.macros = _meal_totals(log.meals or [])
 
 
 def _persist_state(user_id: str, result: AgentState, db: Session):
@@ -154,12 +187,7 @@ def _persist_state(user_id: str, result: AgentState, db: Session):
         )
         meals = [e for e in result["daily_log"] if e.get("log_type") == "meal"]
         workouts = [e for e in result["daily_log"] if e.get("log_type") == "workout"]
-        total_cal = sum(e.get("entry", {}).get("estimated_calories", 0) for e in meals)
-        macros = {
-            "protein": sum(e.get("entry", {}).get("estimated_protein_g", 0) for e in meals),
-            "carbs": sum(e.get("entry", {}).get("estimated_carbs_g", 0) for e in meals),
-            "fat": sum(e.get("entry", {}).get("estimated_fat_g", 0) for e in meals),
-        }
+        total_cal, macros = _meal_totals(meals)
         if log:
             log.meals = meals
             log.workouts = workouts
@@ -175,6 +203,16 @@ def _persist_state(user_id: str, result: AgentState, db: Session):
                 macros=macros,
             )
             db.add(log)
+
+    # A log entry the user dated to another day ("yesterday I ...")
+    backdated = result.get("backdated_entry")
+    if backdated:
+        _append_log_entry(
+            user_id,
+            date.fromisoformat(backdated["date"]),
+            {"log_type": backdated["log_type"], "entry": backdated["entry"]},
+            db,
+        )
 
     # Upsert weekly summary if changed
     if result.get("weekly_summary"):
