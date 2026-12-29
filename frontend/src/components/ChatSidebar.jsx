@@ -20,7 +20,7 @@ export default function ChatSidebar({
     if (!userId) return
     setLoading(true)
     axios
-      .get(`${API}/chat/conversations`, { params: { user_id: userId } })
+      .get(`${API}/chat/conversations`)
       .then(({ data }) => setConversations(data))
       .catch(() => {})
       .finally(() => setLoading(false))
@@ -28,7 +28,7 @@ export default function ChatSidebar({
 
   async function handleNewChat() {
     try {
-      const { data } = await axios.post(`${API}/chat/conversations`, { user_id: userId })
+      const { data } = await axios.post(`${API}/chat/conversations`)
       onNewChat(data)
     } catch {
       // silently fail
@@ -47,7 +47,6 @@ export default function ChatSidebar({
 
     try {
       const { data } = await axios.patch(`${API}/chat/conversations/${convoId}`, {
-        user_id: userId,
         title,
       })
       setConversations((prev) => prev.map((c) => (c.id === convoId ? data : c)))
@@ -60,7 +59,7 @@ export default function ChatSidebar({
     const convoId = confirmDeleteId
     setConfirmDeleteId(null)
     try {
-      await axios.delete(`${API}/chat/conversations/${convoId}`, { params: { user_id: userId } })
+      await axios.delete(`${API}/chat/conversations/${convoId}`)
       setConversations((prev) => prev.filter((c) => c.id !== convoId))
       onConversationDeleted?.(convoId)
     } catch {

@@ -1,43 +1,19 @@
 import calendar as cal_module
-import uuid
 from datetime import date
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from db.session import get_db
 from db.models import User, Plan, DailyLog, WeeklySummary
 from api.dates import week_start as week_start_for
+from api.auth import get_current_user
 
 router = APIRouter()
 
 
-class CreateUserRequest(BaseModel):
-    name: str
-    email: str
-
-
-@router.post("/users", status_code=201)
-def create_user(req: CreateUserRequest, db: Session = Depends(get_db)):
-    if db.query(User).filter(User.email == req.email).first():
-        raise HTTPException(status_code=409, detail="Email already in use")
-    user = User(id=str(uuid.uuid4()), name=req.name, email=req.email, goal={})
-    db.add(user)
-    db.commit()
-    return {"id": user.id, "name": user.name, "email": user.email}
-
-
-@router.get("/users")
-def list_users(db: Session = Depends(get_db)):
-    users = db.query(User).order_by(User.created_at).all()
-    return [{"id": u.id, "name": u.name, "email": u.email} for u in users]
-
-
-@router.get("/users/{user_id}/progress")
-def get_progress(user_id: str, db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.id == user_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+@router.get("/me/progress")
+def get_progress(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    user_id = user.id
 
     today = date.today()
     week_start = week_start_for(today)
@@ -94,11 +70,9 @@ def get_progress(user_id: str, db: Session = Depends(get_db)):
     }
 
 
-@router.get("/users/{user_id}/logs")
-def get_logs(user_id: str, limit: int = 7, db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.id == user_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+@router.get("/me/logs")
+def get_logs(limit: int = 7, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    user_id = user.id
 
     logs = (
         db.query(DailyLog)
@@ -120,16 +94,14 @@ def get_logs(user_id: str, limit: int = 7, db: Session = Depends(get_db)):
     ]
 
 
-@router.get("/users/{user_id}/workouts/calendar")
+@router.get("/me/workouts/calendar")
 def get_workout_calendar(
-    user_id: str,
     year: int,
     month: int,
+    user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    user = db.query(User).filter(User.id == user_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+    user_id = user.id
     if not (1 <= month <= 12):
         raise HTTPException(status_code=422, detail="month must be 1-12")
 

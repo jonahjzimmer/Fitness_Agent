@@ -10,31 +10,56 @@ import Settings from './components/Settings'
 const API = import.meta.env.VITE_API_URL || ''
 
 export default function App() {
-  const [userId, setUserId] = useState(() => localStorage.getItem('userId'))
-  const [userName, setUserName] = useState(() => localStorage.getItem('userName') || '')
+  // undefined = still checking the session, null = signed out, object = signed in
+  const [user, setUser] = useState(undefined)
+  const userId = user?.id ?? null
+  const userName = user?.name ?? ''
+  const llmAllowed = !!user?.llm_allowed
+  const [signingOut, setSigningOut] = useState(false)
+  const [logoutError, setLogoutError] = useState(false)
   const [activeConversationId, setActiveConversationId] = useState(null)
   // null | { status: 'generating', weekStart } | { status: 'error' }
   const [planRefresh, setPlanRefresh] = useState(null)
   const planCheckedFor = useRef(null)
+  const currentUserId = useRef(userId)
+  currentUserId.current = userId // updated each render, read by effect cleanups
   const navigate = useNavigate()
 
-  // On login / app load: if it's a new week with no plan yet, build one automatically.
+  // Restore the session on load, and send the user back to Login whenever it expires.
   useEffect(() => {
-    if (!userId || planCheckedFor.current === userId) return
+    axios
+      .get(`${API}/auth/me`)
+      .then(({ data }) => setUser(data))
+      .catch(() => setUser(null))
+
+    const interceptor = axios.interceptors.response.use(
+      (res) => res,
+      (err) => {
+        if (err.response?.status === 401) setUser(null)
+        return Promise.reject(err)
+      }
+    )
+    return () => axios.interceptors.response.eject(interceptor)
+  }, [])
+
+  // On login / app load: if it's a new week with no plan yet, build one automatically.
+  // Only for users allowed to use the AI coach, since generation calls Claude.
+  useEffect(() => {
+    if (!userId || !llmAllowed || planCheckedFor.current === userId) return
     planCheckedFor.current = userId // guards against StrictMode's double effect run
     setPlanRefresh(null)
 
     let cancelled = false
     async function ensureWeeklyPlan() {
       try {
-        const { data: status } = await axios.get(`${API}/users/${userId}/plan/weekly-status`)
+        const { data: status } = await axios.get(`${API}/me/plan/weekly-status`)
         if (!status.needs_plan || cancelled) return
 
         setPlanRefresh({ status: 'generating', weekStart: status.week_start })
         setActiveConversationId(null)
         navigate('/')
 
-        const { data } = await axios.post(`${API}/users/${userId}/plan/weekly`)
+        const { data } = await axios.post(`${API}/me/plan/weekly`)
         if (cancelled) return
         if (data.status === 'created') setActiveConversationId(data.conversation_id)
         setPlanRefresh(null)
@@ -44,30 +69,43 @@ export default function App() {
     }
     ensureWeeklyPlan()
     return () => {
-      // Only cancel on a real user switch, not StrictMode's simulated unmount.
-      if (planCheckedFor.current !== userId) cancelled = true
+      // Only cancel on a real user switch (sign-out/expiry), not StrictMode's simulated unmount.
+      if (currentUserId.current !== userId) cancelled = true
     }
-  }, [userId, navigate])
+  }, [userId, llmAllowed, navigate])
 
-  function handleLogin(id, name) {
-    localStorage.setItem('userId', id)
-    localStorage.setItem('userName', name)
-    setUserId(id)
-    setUserName(name)
-    setActiveConversationId(null)
-  }
-
-  function handleLogout() {
-    localStorage.removeItem('userId')
-    localStorage.removeItem('userName')
-    setUserId(null)
-    setUserName('')
+  // Clear per-user UI state whenever the signed-in user changes (login, logout, expiry).
+  useEffect(() => {
     setActiveConversationId(null)
     setPlanRefresh(null)
-    planCheckedFor.current = null
+    setLogoutError(false)
+    if (!userId) planCheckedFor.current = null
+  }, [userId])
+
+  function handleLogin(userData) {
+    setUser(userData)
   }
 
-  if (!userId) {
+  // Only show Login once the server has confirmed the session is ended, so a failed
+  // logout can't leave a live cookie behind and a quick re-login can't race it.
+  async function handleLogout() {
+    setSigningOut(true)
+    setLogoutError(false)
+    try {
+      await axios.post(`${API}/auth/logout`)
+      setUser(null)
+    } catch {
+      setLogoutError(true)
+    } finally {
+      setSigningOut(false)
+    }
+  }
+
+  if (user === undefined) {
+    return <div className="min-h-screen flex items-center justify-center text-gray-400 text-sm">Loading...</div>
+  }
+
+  if (!user) {
     return <Login onLogin={handleLogin} />
   }
 
@@ -104,11 +142,13 @@ export default function App() {
         </nav>
         <div className="flex items-center gap-3 text-sm">
           <span className="text-gray-500">{userName}</span>
+          {logoutError && <span className="text-red-500">Sign out failed, try again</span>}
           <button
             onClick={handleLogout}
-            className="text-gray-400 hover:text-gray-900 transition-colors"
+            disabled={signingOut}
+            className="text-gray-400 hover:text-gray-900 disabled:opacity-50 transition-colors"
           >
-            Sign out
+            {signingOut ? 'Signing out...' : 'Sign out'}
           </button>
         </div>
       </header>
@@ -129,11 +169,10 @@ export default function App() {
                   }}
                 />
                 <Chat
-                  userId={userId}
-                  userName={userName}
                   conversationId={activeConversationId}
                   onConversationCreated={(id) => setActiveConversationId(id)}
                   planRefresh={planRefresh}
+                  llmAllowed={llmAllowed}
                 />
               </div>
             }

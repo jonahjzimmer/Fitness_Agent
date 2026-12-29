@@ -6,19 +6,13 @@ from sqlalchemy.orm import Session
 from db.session import get_db
 from db.models import User, Plan, Conversation, ChatMessage
 from api.dates import week_start as week_start_for
+from api.auth import get_current_user, require_llm_access
 from api.routes.chat import workout_history
 from agent.nodes.planning import generate_weekly_plan
 
 router = APIRouter()
 
 DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
-
-
-def _get_user(user_id: str, db: Session) -> User:
-    user = db.query(User).filter(User.id == user_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
-    return user
 
 
 def _plan_for_week(user_id: str, week_start: date, db: Session) -> Plan | None:
@@ -58,9 +52,9 @@ def format_plan_for_chat(workout_plan: dict) -> str:
     return "\n".join(lines)
 
 
-@router.get("/users/{user_id}/plan/weekly-status")
-def weekly_status(user_id: str, db: Session = Depends(get_db)):
-    user = _get_user(user_id, db)
+@router.get("/me/plan/weekly-status")
+def weekly_status(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    user_id = user.id
     week_start = week_start_for(date.today())
 
     has_current = _plan_for_week(user_id, week_start, db) is not None
@@ -71,9 +65,9 @@ def weekly_status(user_id: str, db: Session = Depends(get_db)):
     return {"needs_plan": onboarded and not has_current, "week_start": str(week_start)}
 
 
-@router.post("/users/{user_id}/plan/weekly")
-def create_weekly_plan(user_id: str, db: Session = Depends(get_db)):
-    user = _get_user(user_id, db)
+@router.post("/me/plan/weekly")
+def create_weekly_plan(user: User = Depends(require_llm_access), db: Session = Depends(get_db)):
+    user_id = user.id
     week_start = week_start_for(date.today())
 
     # Idempotent: StrictMode double-effects / multiple tabs may call this twice.

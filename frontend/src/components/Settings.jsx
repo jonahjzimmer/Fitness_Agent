@@ -11,7 +11,7 @@ export default function Settings({ userId }) {
 
   function loadStatus() {
     return axios
-      .get(`${API}/strava/status`, { params: { user_id: userId } })
+      .get(`${API}/strava/status`)
       .then(({ data }) => setStatus(data))
       .catch(() => setStatus({ connected: false }))
   }
@@ -38,7 +38,7 @@ export default function Settings({ userId }) {
     setSyncing(true)
     setMessage(null)
     axios
-      .post(`${API}/strava/sync`, { user_id: userId })
+      .post(`${API}/strava/sync`)
       .then(({ data }) => {
         setMessage(`Synced ${data.synced_count} workout${data.synced_count === 1 ? '' : 's'} from Strava.`)
         return loadStatus()
@@ -49,7 +49,7 @@ export default function Settings({ userId }) {
 
   function handleDisconnect() {
     axios
-      .post(`${API}/strava/disconnect`, { user_id: userId })
+      .post(`${API}/strava/disconnect`)
       .then(({ data }) => {
         setMessage(
           data.revoked_on_strava
@@ -93,7 +93,7 @@ export default function Settings({ userId }) {
 
         {!loading && status && !status.connected && (
           <a
-            href={`${API}/strava/authorize?user_id=${userId}`}
+            href={`${API}/strava/authorize`}
             className="inline-block mt-4 bg-[#FC4C02] hover:bg-[#e04400] text-white rounded-xl px-5 py-2.5 text-sm font-medium transition-colors"
           >
             Connect Strava

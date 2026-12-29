@@ -21,14 +21,14 @@ SYNC_DEBOUNCE_SECONDS = 5 * 60
 DEFAULT_LOOKBACK_SECONDS = 365 * 24 * 60 * 60  # first-sync-only window: how far back to pull history
 
 
-def build_authorize_url(user_id: str) -> str:
+def build_authorize_url(state: str) -> str:
     params = {
         "client_id": STRAVA_CLIENT_ID,
         "redirect_uri": STRAVA_REDIRECT_URI,
         "response_type": "code",
         "approval_prompt": "auto",
         "scope": "read,activity:read_all",
-        "state": user_id,
+        "state": state,
     }
     return f"{STRAVA_AUTHORIZE_URL}?{urlencode(params)}"
 

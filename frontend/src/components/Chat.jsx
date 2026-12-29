@@ -21,8 +21,12 @@ function formatWeekStart(iso) {
   return new Date(y, m - 1, d).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
 
-export default function Chat({ userId, userName, conversationId, onConversationCreated, planRefresh }) {
+const NO_ACCESS_MESSAGE = "Your account doesn't have access to the AI coach yet."
+
+export default function Chat({ conversationId, onConversationCreated, planRefresh, llmAllowed }) {
   const generatingPlan = planRefresh?.status === 'generating'
+  const [accessRevoked, setAccessRevoked] = useState(false) // server said 403 llm_not_allowed
+  const noAccess = !llmAllowed || accessRevoked
   const [refreshErrorDismissed, setRefreshErrorDismissed] = useState(false)
   useEffect(() => setRefreshErrorDismissed(false), [planRefresh])
   const [messages, setMessages] = useState([INITIAL_MESSAGE])
@@ -62,7 +66,7 @@ export default function Chat({ userId, userName, conversationId, onConversationC
 
   async function sendMessage(text) {
     const userMsg = text || input.trim()
-    if (!userMsg || loading || generatingPlan) return
+    if (!userMsg || loading || generatingPlan || noAccess) return
     setRefreshErrorDismissed(true)
     setInput('')
     setMessages((prev) => [...prev, { role: 'user', content: userMsg }])
@@ -70,9 +74,7 @@ export default function Chat({ userId, userName, conversationId, onConversationC
 
     try {
       const { data } = await axios.post(`${API}/chat`, {
-        user_id: userId,
         message: userMsg,
-        name: userName || 'User',
         conversation_id: conversationId || undefined,
       })
 
@@ -84,10 +86,16 @@ export default function Chat({ userId, userName, conversationId, onConversationC
         ...prev,
         { role: 'assistant', content: data.response, node: data.next_node },
       ])
-    } catch {
+    } catch (err) {
+      const noLlm = err.response?.status === 403 && err.response?.data?.detail === 'llm_not_allowed'
+      if (noLlm) setAccessRevoked(true)
       setMessages((prev) => [
         ...prev,
-        { role: 'assistant', content: 'Something went wrong. Please try again.', error: true },
+        {
+          role: 'assistant',
+          content: noLlm ? NO_ACCESS_MESSAGE : 'Something went wrong. Please try again.',
+          error: true,
+        },
       ])
     } finally {
       setLoading(false)
@@ -158,8 +166,14 @@ export default function Chat({ userId, userName, conversationId, onConversationC
         <div ref={bottomRef} />
       </div>
 
+      {noAccess && (
+        <div className="bg-gray-100 text-gray-600 rounded-xl px-4 py-3 text-sm">
+          {NO_ACCESS_MESSAGE} You can still view your dashboard and connect Strava.
+        </div>
+      )}
+
       {/* Suggestion chips — only show at start */}
-      {messages.length === 1 && !generatingPlan && (
+      {messages.length === 1 && !generatingPlan && !noAccess && (
         <div className="flex flex-wrap gap-2">
           {SUGGESTIONS.map((s) => (
             <button
@@ -187,11 +201,11 @@ export default function Chat({ userId, userName, conversationId, onConversationC
           onChange={(e) => setInput(e.target.value)}
           placeholder={generatingPlan ? 'Building your weekly plan...' : 'Message FitAgent...'}
           className="flex-1 bg-white border border-gray-200 rounded-xl px-4 py-3 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:border-brand-500 transition-colors"
-          disabled={loading || generatingPlan}
+          disabled={loading || generatingPlan || noAccess}
         />
         <button
           type="submit"
-          disabled={!input.trim() || loading || generatingPlan}
+          disabled={!input.trim() || loading || generatingPlan || noAccess}
           className="bg-brand-600 hover:bg-brand-700 disabled:bg-gray-200 disabled:text-gray-400 text-white rounded-xl px-5 py-3 text-sm font-medium transition-colors"
         >
           Send

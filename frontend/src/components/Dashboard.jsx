@@ -62,13 +62,13 @@ export default function Dashboard({ userId }) {
     // Fire-and-forget: pulls in any new Strava activities before we load the dashboard data.
     // Ignored on failure (e.g. user hasn't connected Strava) — the backend also debounces
     // repeat calls, so this is safe to run on every dashboard load.
-    axios.post(`${API}/strava/sync`, { user_id: userId }).catch(() => {})
+    axios.post(`${API}/strava/sync`).catch(() => {})
   }, [userId])
 
   useEffect(() => {
     Promise.all([
-      axios.get(`${API}/users/${userId}/progress`),
-      axios.get(`${API}/users/${userId}/logs`),
+      axios.get(`${API}/me/progress`),
+      axios.get(`${API}/me/logs`),
     ])
       .then(([prog, logsRes]) => {
         setData(prog.data)
@@ -81,7 +81,7 @@ export default function Dashboard({ userId }) {
   useEffect(() => {
     if (!userId) return
     axios
-      .get(`${API}/users/${userId}/workouts/calendar`, {
+      .get(`${API}/me/workouts/calendar`, {
         params: { year: calYear, month: calMonth },
       })
       .then((res) => setCalendarData(res.data))

@@ -10,7 +10,8 @@ export default defineConfig({
     watch: { usePolling: true, interval: 300 },
     proxy: {
       '/chat': 'http://backend:8000',
-      '/users': 'http://backend:8000',
+      '/auth': 'http://backend:8000',
+      '/me': 'http://backend:8000',
       '/health': 'http://backend:8000',
       '/strava': 'http://backend:8000',
     },

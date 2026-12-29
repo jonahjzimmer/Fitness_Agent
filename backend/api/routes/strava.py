@@ -1,38 +1,41 @@
-import os
+import secrets
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from db.session import get_db
 from db.models import User, StravaAccount
 from services import strava_service
+from api.auth import get_current_user, session_user
+from api.config import FRONTEND_URL
 
 router = APIRouter(prefix="/strava", tags=["strava"])
 
-FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173")
-
-
-class UserIdRequest(BaseModel):
-    user_id: str
-
 
 @router.get("/authorize")
-def authorize(user_id: str, db: Session = Depends(get_db)):
-    if not db.query(User).filter(User.id == user_id).first():
-        raise HTTPException(status_code=404, detail="User not found")
-    return RedirectResponse(strava_service.build_authorize_url(user_id))
+def authorize(request: Request, user: User = Depends(get_current_user)):
+    # One-time random state tied to this session; checked in the callback to block forged callbacks.
+    state = secrets.token_urlsafe(32)
+    request.session["strava_state"] = state
+    return RedirectResponse(strava_service.build_authorize_url(state))
 
 
 @router.get("/callback")
-def callback(code: str, state: str, db: Session = Depends(get_db)):
-    user_id = state
+def callback(request: Request, code: str = "", state: str = "", db: Session = Depends(get_db)):
+    error_redirect = RedirectResponse(f"{FRONTEND_URL}/settings?strava=error")
+    expected = request.session.pop("strava_state", None)
+    user = session_user(request, db)  # also rejects revoked or stale sessions
+    # Compare bytes: compare_digest raises TypeError on non-ASCII str input.
+    if not code or not expected or not user or not secrets.compare_digest(state.encode(), expected.encode()):
+        return error_redirect
+    user_id = user.id
+
     try:
         token_data = strava_service.exchange_code_for_token(code)
     except httpx.HTTPError:
-        return RedirectResponse(f"{FRONTEND_URL}/settings?strava=error")
+        return error_redirect
 
     account = db.query(StravaAccount).filter(StravaAccount.user_id == user_id).first()
     athlete_id = str(token_data.get("athlete", {}).get("id", ""))
@@ -56,8 +59,8 @@ def callback(code: str, state: str, db: Session = Depends(get_db)):
 
 
 @router.get("/status")
-def status(user_id: str, db: Session = Depends(get_db)):
-    account = db.query(StravaAccount).filter(StravaAccount.user_id == user_id).first()
+def status(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    account = db.query(StravaAccount).filter(StravaAccount.user_id == user.id).first()
     if not account:
         return {"connected": False}
     return {
@@ -68,8 +71,8 @@ def status(user_id: str, db: Session = Depends(get_db)):
 
 
 @router.post("/sync")
-def sync(req: UserIdRequest, db: Session = Depends(get_db)):
-    account = db.query(StravaAccount).filter(StravaAccount.user_id == req.user_id).first()
+def sync(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    account = db.query(StravaAccount).filter(StravaAccount.user_id == user.id).first()
     if not account:
         raise HTTPException(status_code=404, detail="Strava account not connected")
 
@@ -82,8 +85,8 @@ def sync(req: UserIdRequest, db: Session = Depends(get_db)):
 
 
 @router.post("/disconnect")
-def disconnect(req: UserIdRequest, db: Session = Depends(get_db)):
-    account = db.query(StravaAccount).filter(StravaAccount.user_id == req.user_id).first()
+def disconnect(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    account = db.query(StravaAccount).filter(StravaAccount.user_id == user.id).first()
     if not account:
         return {"connected": False}
 
