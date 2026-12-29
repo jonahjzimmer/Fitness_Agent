@@ -8,6 +8,8 @@ import './index.css'
 
 // Send the session cookie with every API request (the backend identifies the user from it).
 axios.defaults.withCredentials = true
+// The backend uses this to decide what "today" is for the user (log dates, week start).
+axios.defaults.headers.common['X-Timezone'] = Intl.DateTimeFormat().resolvedOptions().timeZone
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>

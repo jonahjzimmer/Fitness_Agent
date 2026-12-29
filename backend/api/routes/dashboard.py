@@ -1,12 +1,14 @@
 import calendar as cal_module
-from datetime import date
-from fastapi import APIRouter, Depends, HTTPException
+from datetime import date, timedelta
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from db.session import get_db
-from db.models import User, Plan, DailyLog, WeeklySummary
-from api.dates import week_start as week_start_for
+from db.models import User, Plan, DailyLog
+from api.dates import WEEKDAYS, user_today, week_start as week_start_for
 from api.auth import get_current_user
+from services.summary import compute_weekly_summary
+from services.logs import plan_entry
 
 router = APIRouter()
 
@@ -15,7 +17,7 @@ router = APIRouter()
 def get_progress(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     user_id = user.id
 
-    today = date.today()
+    today = user_today(user)
     week_start = week_start_for(today)
 
     plan = (
@@ -31,21 +33,29 @@ def get_progress(user: User = Depends(get_current_user), db: Session = Depends(g
         .first()
     )
 
-    weekly_summary = (
-        db.query(WeeklySummary)
-        .filter(WeeklySummary.user_id == user_id, WeeklySummary.week_start == week_start)
-        .first()
-    )
-
-    # Compute goal progress percentage
+    workout_plan = (plan.workout_plan or {}) if plan else {}
     goal = user.goal or {}
-    goal_progress_pct = None
-    if goal.get("current_weight") and goal.get("target_weight") and weekly_summary:
-        sw = weekly_summary.summary.get("start_weight")
-        cw = goal.get("current_weight")
-        tw = goal.get("target_weight")
-        if sw and sw != tw:
-            goal_progress_pct = round(abs(sw - cw) / abs(sw - tw) * 100, 1)
+
+    # Per planned day: its date, whether any workout was logged that day, and the entry
+    # made by "Mark complete" (so the UI can undo it).
+    week_logs = {
+        log.date: log
+        for log in db.query(DailyLog).filter(
+            DailyLog.user_id == user_id,
+            DailyLog.date >= week_start,
+            DailyLog.date <= week_start + timedelta(days=6),
+        )
+    }
+    plan_days = {}
+    for i, day in enumerate(WEEKDAYS):
+        day_date = week_start + timedelta(days=i)
+        log = week_logs.get(day_date)
+        entry = plan_entry(log, day)
+        plan_days[day] = {
+            "date": str(day_date),
+            "completed": bool(log and log.workouts),
+            "plan_entry_id": entry.get("id") if entry else None,
+        }
 
     return {
         "user": {
@@ -54,9 +64,10 @@ def get_progress(user: User = Depends(get_current_user), db: Session = Depends(g
             "goal": goal,
         },
         "current_plan": {
-            "workout_plan": plan.workout_plan if plan else {},
+            "workout_plan": workout_plan,
             "meal_plan": plan.meal_plan if plan else {},
             "week_start": str(plan.week_start) if plan else None,
+            "days": plan_days,
         },
         "today": {
             "date": str(today),
@@ -65,13 +76,12 @@ def get_progress(user: User = Depends(get_current_user), db: Session = Depends(g
             "meals_logged": len(daily_log.meals or []) if daily_log else 0,
             "workouts_logged": len(daily_log.workouts or []) if daily_log else 0,
         },
-        "weekly_summary": weekly_summary.summary if weekly_summary else {},
-        "goal_progress_pct": goal_progress_pct,
+        "weekly_summary": compute_weekly_summary(db, user_id, week_start, today, workout_plan),
     }
 
 
 @router.get("/me/logs")
-def get_logs(limit: int = 7, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def get_logs(limit: int = Query(7, ge=1, le=90), user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     user_id = user.id
 
     logs = (

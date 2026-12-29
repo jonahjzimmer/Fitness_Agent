@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import DayLogModal from './DayLogModal'
 
 const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -9,56 +10,7 @@ function buildIso(year, month, day) {
   return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
 }
 
-function DayDetailModal({ isoDate, workouts, onClose }) {
-  return (
-    <div
-      className="fixed inset-0 bg-gray-900/50 flex items-center justify-center z-50"
-      onClick={onClose}
-    >
-      <div
-        className="bg-white border border-gray-200 rounded-2xl p-6 w-full max-w-md mx-4 max-h-[80vh] overflow-y-auto"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex justify-between items-center mb-4">
-          <h3 className="text-base font-semibold text-gray-900">Workouts — {isoDate}</h3>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-900 text-lg leading-none">✕</button>
-        </div>
-
-        {workouts.length === 0 ? (
-          <p className="text-gray-400 text-sm">No workout details recorded.</p>
-        ) : (
-          <div className="flex flex-col gap-4">
-            {workouts.map((w, i) => (
-              <div key={i} className="bg-gray-100 rounded-xl p-4">
-                <div className="flex justify-between items-start mb-2">
-                  <p className="font-semibold text-brand-500">{w.type || 'Workout'}</p>
-                  <span className="text-xs text-gray-400 text-right">
-                    {w.duration_min && <div>{w.duration_min} min</div>}
-                    {w.distance_km && <div>{w.distance_km} km</div>}
-                  </span>
-                </div>
-                {w.exercises_completed?.length > 0 && (
-                  <ul className="flex flex-col gap-1 mt-1">
-                    {w.exercises_completed.map((ex, j) => (
-                      <li key={j} className="text-xs text-gray-600">
-                        • {typeof ex === 'string' ? ex : ex.name || JSON.stringify(ex)}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {w.notes && (
-                  <p className="text-xs text-gray-500 mt-2 italic">{w.notes}</p>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
-  )
-}
-
-export default function WorkoutCalendar({ calendarData, currentYear, currentMonth, onMonthChange }) {
+export default function WorkoutCalendar({ calendarData, currentYear, currentMonth, onMonthChange, onChanged }) {
   const [selectedDay, setSelectedDay] = useState(null)
 
   const now = new Date()
@@ -132,7 +84,7 @@ export default function WorkoutCalendar({ calendarData, currentYear, currentMont
           return (
             <button
               key={day}
-              onClick={() => dayData && setSelectedDay({ isoDate: iso, workouts: dayData.workouts })}
+              onClick={() => dayData && setSelectedDay(iso)}
               className={[
                 'relative flex flex-col items-center justify-start pt-1 rounded-lg h-10 text-xs font-medium transition-colors',
                 isToday ? 'ring-1 ring-brand-500' : '',
@@ -142,7 +94,7 @@ export default function WorkoutCalendar({ calendarData, currentYear, currentMont
               ].join(' ')}
             >
               <span>{day}</span>
-              {dayData && (
+              {dayData?.workout_count > 0 && (
                 <span className="mt-0.5 bg-brand-500 text-white text-[10px] font-bold w-4 h-4 rounded-full flex items-center justify-center">
                   {dayData.workout_count}
                 </span>
@@ -154,11 +106,7 @@ export default function WorkoutCalendar({ calendarData, currentYear, currentMont
 
       {/* Modal */}
       {selectedDay && (
-        <DayDetailModal
-          isoDate={selectedDay.isoDate}
-          workouts={selectedDay.workouts}
-          onClose={() => setSelectedDay(null)}
-        />
+        <DayLogModal isoDate={selectedDay} onClose={() => setSelectedDay(null)} onChanged={onChanged} />
       )}
     </div>
   )

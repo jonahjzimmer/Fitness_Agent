@@ -6,6 +6,9 @@ from sqlalchemy.orm import Session
 
 from db.session import get_db
 from db.models import User
+from api.dates import valid_timezone
+
+TIMEZONE_HEADER = "X-Timezone"
 
 
 def _allowed_emails() -> set[str]:
@@ -35,10 +38,19 @@ def session_user(request: Request, db: Session) -> User | None:
     return user
 
 
+def save_timezone(request: Request, user: User, db: Session) -> None:
+    """Remember the browser's time zone (sent on every request) so "today" matches the user's day."""
+    tz = valid_timezone(request.headers.get(TIMEZONE_HEADER))
+    if tz and tz != user.timezone:
+        user.timezone = tz
+        db.commit()
+
+
 def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
     user = session_user(request, db)
     if not user:
         raise HTTPException(status_code=401, detail="Not signed in")
+    save_timezone(request, user, db)
     return user
 
 

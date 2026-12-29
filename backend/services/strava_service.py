@@ -8,6 +8,7 @@ import httpx
 from sqlalchemy.orm import Session
 
 from db.models import DailyLog, StravaAccount
+from services.logs import ensure_entry_id
 
 STRAVA_CLIENT_ID = os.getenv("STRAVA_CLIENT_ID")
 STRAVA_CLIENT_SECRET = os.getenv("STRAVA_CLIENT_SECRET")
@@ -96,7 +97,7 @@ def fetch_activities(access_token: str, after_epoch: int) -> list[dict]:
 
 def activity_to_workout_entry(activity: dict) -> dict:
     distance_m = activity.get("distance", 0)
-    return {
+    return ensure_entry_id({
         "log_type": "workout",
         "source": "strava",
         "external_id": str(activity["id"]),
@@ -107,7 +108,7 @@ def activity_to_workout_entry(activity: dict) -> dict:
             "exercises_completed": [],
             "notes": f"Synced from Strava ({activity.get('type', '')})",
         },
-    }
+    })
 
 
 def merge_workouts_for_sync(db: Session, user_id: str, activities: list[dict]) -> int:

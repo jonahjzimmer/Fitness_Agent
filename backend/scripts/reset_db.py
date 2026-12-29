@@ -1,9 +1,7 @@
 """
-Drop and recreate every table. DELETES ALL DATA.
+Drop every table and rebuild the schema from the Alembic migrations. DELETES ALL DATA.
 
-Needed once after upgrading to Google sign-in: the users table gained columns
-(google_sub, session_version) that init_db's create_all won't add to an existing
-table, and old pre-Google profiles are intentionally discarded.
+Schema changes no longer need this: they ship as migrations, applied on API startup.
 
 Alternative with Docker: `docker compose down -v` (deletes the Postgres volume).
 
@@ -22,7 +20,9 @@ try:
 except ImportError:
     pass
 
-from db.session import engine
+from sqlalchemy import text
+
+from db.session import engine, init_db
 from db.models import Base
 
 
@@ -32,7 +32,9 @@ def main():
         print("Aborted.")
         return
     Base.metadata.drop_all(bind=engine)
-    Base.metadata.create_all(bind=engine)
+    with engine.begin() as conn:
+        conn.execute(text("DROP TABLE IF EXISTS alembic_version"))
+    init_db()
     print("Database reset.")
 
 

@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 from db.session import init_db
 from api.config import FRONTEND_ORIGINS
-from api.routes import auth, chat, dashboard, strava, plans
+from api.routes import auth, chat, dashboard, logs, strava, plans
 
 SESSION_SECRET = os.getenv("SESSION_SECRET")
 if not SESSION_SECRET:
@@ -44,6 +44,7 @@ app.include_router(chat.router)
 app.include_router(dashboard.router)
 app.include_router(strava.router)
 app.include_router(plans.router)
+app.include_router(logs.router)
 
 
 @app.get("/health")

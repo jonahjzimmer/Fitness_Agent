@@ -169,6 +169,7 @@ def make_workout_entry(week_index: int, day_index: int) -> dict:
     # Clamp week_index to available progression data
     w = min(week_index, len(exercise_weeks) - 1)
     return {
+        "id": uuid.uuid4().hex,
         "log_type": "workout",
         "entry": {
             "type": workout_type,

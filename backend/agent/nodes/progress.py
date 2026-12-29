@@ -39,8 +39,8 @@ def run(state: AgentState) -> AgentState:
     protein_today = sum(e.get("entry", {}).get("estimated_protein_g", 0) for e in meals_today)
 
     # Look up today's scheduled workout from the plan (keyed by lowercase day name)
-    today_name = date.today().strftime("%A").lower()
-    todays_planned_workout = current_plan.get(today_name)
+    today_name = date.fromisoformat(state["today"]).strftime("%A").lower()
+    todays_planned_workout = current_plan.get("workout_plan", {}).get(today_name)
     planned_workout_text = (
         json.dumps(todays_planned_workout) if todays_planned_workout else "No workout scheduled today (rest day)."
     )
@@ -54,7 +54,7 @@ Today's planned workout ({today_name}): {planned_workout_text}
 Today's nutrition: {calories_today} calories, {protein_today}g protein
 Meals logged today: {len(meals_today)}
 Workouts logged today: {len(workouts_today)}
-Weekly summary: {json.dumps(weekly_summary)}
+This week so far: {json.dumps(weekly_summary)}
 
 Workout history (last 30 days):
 {history_text}
@@ -70,15 +70,4 @@ User's question: {last_message}
         messages=[{"role": "user", "content": context}],
     )
 
-    answer = extract_text(response).strip()
-
-    # Update weekly summary with fresh computed totals
-    updated_summary = {
-        **weekly_summary,
-        "today_calories": calories_today,
-        "today_protein_g": protein_today,
-        "today_meals_logged": len(meals_today),
-        "today_workouts_logged": len(workouts_today),
-    }
-
-    return {**state, "response": answer, "weekly_summary": updated_summary}
+    return {**state, "response": extract_text(response).strip()}

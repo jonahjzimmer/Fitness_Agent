@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import axios from 'axios'
 import WorkoutCalendar from './WorkoutCalendar'
+import DayLogModal from './DayLogModal'
 
 const API = import.meta.env.VITE_API_URL || ''
 
@@ -54,8 +55,12 @@ export default function Dashboard({ userId }) {
   const [calendarData, setCalendarData] = useState([])
   const [calYear, setCalYear] = useState(() => new Date().getFullYear())
   const [calMonth, setCalMonth] = useState(() => new Date().getMonth() + 1)
-  const [selectedDay, setSelectedDay] = useState(null)
-  const [modalOpen, setModalOpen] = useState(false)
+  const [expandedDay, setExpandedDay] = useState(null)
+  const [busyDay, setBusyDay] = useState(null)
+  const [planError, setPlanError] = useState(null)
+  const [todayLogOpen, setTodayLogOpen] = useState(false)
+  const [reloadKey, setReloadKey] = useState(0) // bumped after an entry is edited or deleted
+  const reload = () => setReloadKey((k) => k + 1)
 
   useEffect(() => {
     if (!userId) return
@@ -76,7 +81,7 @@ export default function Dashboard({ userId }) {
       })
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false))
-  }, [userId])
+  }, [userId, reloadKey])
 
   useEffect(() => {
     if (!userId) return
@@ -86,7 +91,33 @@ export default function Dashboard({ userId }) {
       })
       .then((res) => setCalendarData(res.data))
       .catch(() => setCalendarData([]))
-  }, [userId, calYear, calMonth])
+  }, [userId, calYear, calMonth, reloadKey])
+
+  async function markComplete(day) {
+    setBusyDay(day)
+    setPlanError(null)
+    try {
+      await axios.post(`${API}/me/plan/days/${day}/complete`)
+      reload()
+    } catch (e) {
+      setPlanError(e.response?.data?.detail || 'Could not mark workout complete')
+    } finally {
+      setBusyDay(null)
+    }
+  }
+
+  async function undoComplete(day, status) {
+    setBusyDay(day)
+    setPlanError(null)
+    try {
+      await axios.delete(`${API}/me/logs/${status.date}/entries/${status.plan_entry_id}`)
+      reload()
+    } catch (e) {
+      setPlanError(e.response?.data?.detail || 'Could not undo')
+    } finally {
+      setBusyDay(null)
+    }
+  }
 
   function handleMonthChange(year, month) {
     setCalYear(year)
@@ -104,6 +135,7 @@ export default function Dashboard({ userId }) {
   const today = data?.today || {}
   const summary = data?.weekly_summary || {}
   const workoutPlan = data?.current_plan?.workout_plan || {}
+  const planDays = data?.current_plan?.days || {}
 
   return (
     <div className="w-full max-w-4xl mx-auto p-6 flex flex-col gap-6">
@@ -123,26 +155,20 @@ export default function Dashboard({ userId }) {
             {goal.workouts_per_week && <span>{goal.workouts_per_week}x/week workouts</span>}
             {goal.daily_calorie_target && <span>{goal.daily_calorie_target} kcal/day target</span>}
           </div>
-          {data?.goal_progress_pct != null && (
-            <div className="mt-3">
-              <div className="flex justify-between text-xs text-gray-500 mb-1">
-                <span>Goal Progress</span>
-                <span>{data.goal_progress_pct}%</span>
-              </div>
-              <div className="h-2 bg-gray-200 rounded-full">
-                <div
-                  className="h-2 bg-brand-500 rounded-full transition-all"
-                  style={{ width: `${data.goal_progress_pct}%` }}
-                />
-              </div>
-            </div>
-          )}
         </div>
       )}
 
       {/* Today's stats */}
       <div>
-        <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wide mb-3">Today</h2>
+        <div className="flex items-center justify-between mb-3">
+          <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wide">Today</h2>
+          <button
+            onClick={() => setTodayLogOpen(true)}
+            className="text-xs text-brand-500 hover:text-brand-700 font-medium"
+          >
+            Edit today's log
+          </button>
+        </div>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           <CalorieRing calories={today.calories || 0} target={goal.daily_calorie_target} />
           <StatCard
@@ -152,6 +178,37 @@ export default function Dashboard({ userId }) {
           />
           <StatCard label="Meals Logged" value={today.meals_logged || 0} />
           <StatCard label="Workouts Logged" value={today.workouts_logged || 0} />
+        </div>
+      </div>
+
+      {/* This week */}
+      <div>
+        <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wide mb-3">This Week</h2>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <StatCard
+            label="Workouts"
+            value={
+              summary.workouts_planned
+                ? `${summary.workouts_completed ?? 0} / ${summary.workouts_planned}`
+                : summary.workouts_completed ?? 0
+            }
+            sub={summary.workouts_planned ? `${summary.planned_so_far} planned so far` : 'days with a workout'}
+          />
+          <StatCard
+            label="Avg Calories"
+            value={summary.avg_calories}
+            sub={goal.daily_calorie_target ? `target ${goal.daily_calorie_target} kcal` : null}
+          />
+          <StatCard
+            label="Avg Protein"
+            value={summary.avg_protein_g != null ? `${summary.avg_protein_g}g` : null}
+            sub={goal.daily_protein_target_g ? `target ${goal.daily_protein_target_g}g` : null}
+          />
+          <StatCard
+            label="Days Tracked"
+            value={`${summary.days_with_meals ?? 0} / ${summary.days_elapsed ?? 0}`}
+            sub="days with meals logged"
+          />
         </div>
       </div>
 
@@ -198,6 +255,7 @@ export default function Dashboard({ userId }) {
           currentYear={calYear}
           currentMonth={calMonth}
           onMonthChange={handleMonthChange}
+          onChanged={reload}
         />
       </div>
 
@@ -207,16 +265,31 @@ export default function Dashboard({ userId }) {
           <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wide mb-3">
             This Week's Workout Plan
           </h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {planError && <p className="text-xs text-red-500 mb-2">{planError}</p>}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-start">
             {DAYS.map((day) => {
               const dayPlan = workoutPlan[day]
               if (!dayPlan) return null
               const isRest = !dayPlan.exercises || dayPlan.exercises.length === 0
+              const expanded = !isRest && expandedDay === day
+              const status = planDays[day] || {}
+              const done = !isRest && status.completed
+              const busy = busyDay === day
               return (
                 <div
                   key={day}
-                  className={`rounded-2xl p-4 ${isRest ? 'bg-gray-100/50' : 'bg-white cursor-pointer hover:ring-2 hover:ring-brand-500 transition-all'}`}
-                  onClick={!isRest ? () => { setSelectedDay(day); setModalOpen(true) } : undefined}
+                  className={`rounded-2xl p-4 transition-all ${
+                    isRest
+                      ? 'bg-gray-100/50'
+                      : `cursor-pointer border-2 ${
+                          done ? 'bg-green-50 border-green-500' : 'bg-white border-transparent'
+                        } ${
+                          expanded
+                            ? `md:col-span-2 ${done ? '' : 'ring-2 ring-brand-500'}`
+                            : done ? 'hover:ring-2 hover:ring-green-500' : 'hover:ring-2 hover:ring-brand-500'
+                        }`
+                  }`}
+                  onClick={!isRest ? () => setExpandedDay(expanded ? null : day) : undefined}
                 >
                   <div className="flex items-center justify-between mb-2">
                     <p className="text-xs font-semibold text-gray-500 uppercase">{day}</p>
@@ -229,7 +302,7 @@ export default function Dashboard({ userId }) {
                   <p className={`text-sm font-medium ${isRest ? 'text-gray-400' : 'text-gray-800'}`}>
                     {dayPlan.focus}
                   </p>
-                  {!isRest && (
+                  {!isRest && !expanded && (
                     <ul className="mt-2 flex flex-col gap-1">
                       {dayPlan.exercises.slice(0, 3).map((ex, i) => (
                         <li key={i} className="text-xs text-gray-500">
@@ -243,6 +316,41 @@ export default function Dashboard({ userId }) {
                       )}
                     </ul>
                   )}
+                  {expanded && (
+                    <div className="mt-3" onClick={(e) => e.stopPropagation()}>
+                      <ul className="flex flex-col gap-2">
+                        {dayPlan.exercises.map((ex, i) => (
+                          <li key={i} className="flex justify-between items-center bg-gray-100 rounded-xl px-4 py-3">
+                            <span className="text-sm text-gray-800 font-medium">{ex.name}</span>
+                            <span className="text-xs text-brand-400 bg-brand-700/20 px-2 py-1 rounded-full">
+                              {ex.sets}×{ex.reps}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                      <div className="mt-4 flex items-center justify-end gap-3">
+                        {status.plan_entry_id ? (
+                          <button
+                            disabled={busy}
+                            onClick={() => undoComplete(day, status)}
+                            className="text-sm text-gray-500 hover:text-gray-800 font-medium disabled:opacity-50"
+                          >
+                            {busy ? 'Undoing…' : 'Undo complete'}
+                          </button>
+                        ) : done ? (
+                          <span className="text-xs text-gray-500">A workout is already logged for this day</span>
+                        ) : (
+                          <button
+                            disabled={busy}
+                            onClick={() => markComplete(day)}
+                            className="bg-brand-500 hover:bg-brand-700 text-white text-sm font-medium px-4 py-2 rounded-xl disabled:opacity-50"
+                          >
+                            {busy ? 'Saving…' : 'Mark as complete'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )
             })}
@@ -250,40 +358,8 @@ export default function Dashboard({ userId }) {
         </div>
       )}
 
-      {/* Day detail modal */}
-      {modalOpen && selectedDay && workoutPlan[selectedDay] && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/50"
-          onClick={() => setModalOpen(false)}
-        >
-          <div
-            className="bg-white rounded-2xl p-6 w-full max-w-md mx-4 max-h-[80vh] overflow-y-auto"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between mb-4">
-              <div>
-                <p className="text-xs font-semibold text-gray-500 uppercase">{selectedDay}</p>
-                <p className="text-lg font-semibold text-gray-900">{workoutPlan[selectedDay].focus}</p>
-              </div>
-              <button
-                onClick={() => setModalOpen(false)}
-                className="text-gray-400 hover:text-gray-900 text-xl font-bold leading-none"
-              >
-                ✕
-              </button>
-            </div>
-            <ul className="flex flex-col gap-3">
-              {workoutPlan[selectedDay].exercises.map((ex, i) => (
-                <li key={i} className="flex justify-between items-center bg-gray-100 rounded-xl px-4 py-3">
-                  <span className="text-sm text-gray-800 font-medium">{ex.name}</span>
-                  <span className="text-xs text-brand-400 bg-brand-700/20 px-2 py-1 rounded-full">
-                    {ex.sets}×{ex.reps}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
+      {todayLogOpen && today.date && (
+        <DayLogModal isoDate={today.date} onClose={() => setTodayLogOpen(false)} onChanged={reload} />
       )}
 
       {!goal.description && Object.keys(workoutPlan).length === 0 && (

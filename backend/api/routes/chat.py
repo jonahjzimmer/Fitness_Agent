@@ -5,11 +5,13 @@ from sqlalchemy.orm import Session
 from langchain_core.messages import HumanMessage, AIMessage
 
 from db.session import get_db
-from db.models import User, Plan, DailyLog, WeeklySummary, Conversation, ChatMessage
+from db.models import User, Plan, DailyLog, Conversation, ChatMessage
 from agent.graph import app as agent_app
 from agent.state import AgentState
-from api.dates import week_start as week_start_for
+from api.dates import user_today, week_start as week_start_for
 from api.auth import get_current_user, require_llm_access
+from services.logs import append_log_entry, ensure_entry_id, get_log, recompute_totals
+from services.summary import compute_weekly_summary
 
 router = APIRouter()
 
@@ -43,9 +45,8 @@ class UpdateConversationRequest(BaseModel):
     title: str
 
 
-def workout_history(user_id: str, db: Session, days: int = 30) -> list[dict]:
+def workout_history(user_id: str, db: Session, today: date, days: int = 30) -> list[dict]:
     """Daily logs from the past `days` days (excluding today), oldest first."""
-    today = date.today()
     logs = (
         db.query(DailyLog)
         .filter(
@@ -67,82 +68,37 @@ def workout_history(user_id: str, db: Session, days: int = 30) -> list[dict]:
     ]
 
 
-def _load_state(user_id: str, db: Session) -> AgentState:
-    user = db.query(User).filter(User.id == user_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
-
-    today = date.today()
+def _load_state(user: User, db: Session, today: date) -> AgentState:
     week_start = week_start_for(today)
 
     plan = (
         db.query(Plan)
-        .filter(Plan.user_id == user_id, Plan.week_start == week_start)
+        .filter(Plan.user_id == user.id, Plan.week_start == week_start)
         .order_by(Plan.created_at.desc())
         .first()
     )
-
-    daily_log = (
-        db.query(DailyLog)
-        .filter(DailyLog.user_id == user_id, DailyLog.date == today)
-        .first()
-    )
-
-    weekly_summary = (
-        db.query(WeeklySummary)
-        .filter(WeeklySummary.user_id == user_id, WeeklySummary.week_start == week_start)
-        .first()
-    )
+    daily_log = get_log(db, user.id, today)
+    workout_plan = (plan.workout_plan or {}) if plan else {}
 
     return AgentState(
         messages=[],
-        user_id=user_id,
-        current_plan=(plan.workout_plan | {"meal_plan": plan.meal_plan}) if plan else {},
+        user_id=user.id,
+        today=today.isoformat(),
+        # Always the nested shape the planning node produces.
+        current_plan={"workout_plan": workout_plan, "meal_plan": plan.meal_plan or {}} if plan else {},
         goal=user.goal or {},
         daily_log=(daily_log.meals or []) + (daily_log.workouts or []) if daily_log else [],
-        weekly_summary=weekly_summary.summary if weekly_summary else {},
-        workout_history=workout_history(user_id, db),
+        weekly_summary=compute_weekly_summary(db, user.id, week_start, today, workout_plan),
+        workout_history=workout_history(user.id, db, today),
         backdated_entry=None,
         next_node="",
         response=None,
     )
 
 
-def _meal_totals(meals: list) -> tuple[int, dict]:
-    """Total calories and macros across meal entries."""
-    def total(key):
-        return sum(e.get("entry", {}).get(key) or 0 for e in meals)
-
-    macros = {
-        "protein": total("estimated_protein_g"),
-        "carbs": total("estimated_carbs_g"),
-        "fat": total("estimated_fat_g"),
-    }
-    return total("estimated_calories"), macros
-
-
-def _append_log_entry(user_id: str, log_date: date, entry: dict, db: Session):
-    """Append one meal/workout entry to the DailyLog for log_date, creating it if needed."""
-    log = (
-        db.query(DailyLog)
-        .filter(DailyLog.user_id == user_id, DailyLog.date == log_date)
-        .first()
-    )
-    if not log:
-        log = DailyLog(user_id=user_id, date=log_date, meals=[], workouts=[])
-        db.add(log)
-
-    # Reassign (not .append) so SQLAlchemy detects the JSONB change.
-    if entry.get("log_type") == "workout":
-        log.workouts = (log.workouts or []) + [entry]
-    else:
-        log.meals = (log.meals or []) + [entry]
-    log.calories, log.macros = _meal_totals(log.meals or [])
-
-
-def _persist_state(user_id: str, result: AgentState, db: Session):
-    today = date.today()
+def _persist_state(user_id: str, result: AgentState, db: Session, today: date):
     week_start = week_start_for(today)
+    node = result.get("next_node")
 
     # Update user goal if changed
     if result.get("goal"):
@@ -150,8 +106,8 @@ def _persist_state(user_id: str, result: AgentState, db: Session):
         if user:
             user.goal = result["goal"]
 
-    # Upsert plan if changed
-    if result.get("current_plan"):
+    # Only the planning node changes the plan.
+    if node == "planning" and result.get("current_plan"):
         plan = (
             db.query(Plan)
             .filter(Plan.user_id == user_id, Plan.week_start == week_start)
@@ -162,66 +118,33 @@ def _persist_state(user_id: str, result: AgentState, db: Session):
             plan.workout_plan = cp.get("workout_plan", plan.workout_plan)
             plan.meal_plan = cp.get("meal_plan", plan.meal_plan)
         else:
-            plan = Plan(
+            db.add(Plan(
                 user_id=user_id,
                 week_start=week_start,
                 workout_plan=cp.get("workout_plan", {}),
                 meal_plan=cp.get("meal_plan", {}),
-            )
-            db.add(plan)
+            ))
 
-    # Upsert daily log if changed
-    if result.get("daily_log") is not None:
-        log = (
-            db.query(DailyLog)
-            .filter(DailyLog.user_id == user_id, DailyLog.date == today)
-            .first()
-        )
-        meals = [e for e in result["daily_log"] if e.get("log_type") == "meal"]
-        workouts = [e for e in result["daily_log"] if e.get("log_type") == "workout"]
-        total_cal, macros = _meal_totals(meals)
-        if log:
-            log.meals = meals
-            log.workouts = workouts
-            log.calories = total_cal
-            log.macros = macros
-        else:
-            log = DailyLog(
-                user_id=user_id,
-                date=today,
-                meals=meals,
-                workouts=workouts,
-                calories=total_cal,
-                macros=macros,
-            )
+    # Only the logging node changes today's log.
+    if node == "logging" and result.get("daily_log") is not None:
+        log = get_log(db, user_id, today)
+        if not log:
+            log = DailyLog(user_id=user_id, date=today)
             db.add(log)
+        entries = [ensure_entry_id(e) for e in result["daily_log"]]
+        log.meals = [e for e in entries if e.get("log_type") == "meal"]
+        log.workouts = [e for e in entries if e.get("log_type") == "workout"]
+        recompute_totals(log)
 
     # A log entry the user dated to another day ("yesterday I ...")
     backdated = result.get("backdated_entry")
     if backdated:
-        _append_log_entry(
+        append_log_entry(
+            db,
             user_id,
             date.fromisoformat(backdated["date"]),
             {"log_type": backdated["log_type"], "entry": backdated["entry"]},
-            db,
         )
-
-    # Upsert weekly summary if changed
-    if result.get("weekly_summary"):
-        summary = (
-            db.query(WeeklySummary)
-            .filter(WeeklySummary.user_id == user_id, WeeklySummary.week_start == week_start)
-            .first()
-        )
-        if summary:
-            summary.summary = result["weekly_summary"]
-        else:
-            summary = WeeklySummary(
-                user_id=user_id,
-                week_start=week_start,
-                summary=result["weekly_summary"],
-            )
-            db.add(summary)
 
     db.commit()
 
@@ -337,12 +260,13 @@ def chat_endpoint(req: ChatRequest, user: User = Depends(require_llm_access), db
     # Persist human message
     db.add(ChatMessage(conversation_id=convo.id, role="human", content=req.message))
 
-    state = _load_state(user.id, db)
+    today = user_today(user)
+    state = _load_state(user, db, today)
     state["messages"] = history_messages + [HumanMessage(content=req.message)]
 
     result = agent_app.invoke(state)
 
-    _persist_state(user.id, result, db)
+    _persist_state(user.id, result, db, today)
 
     ai_response = result.get("response", "Something went wrong. Please try again.")
 

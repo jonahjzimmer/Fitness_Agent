@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from db.session import get_db
 from db.models import User
-from api.auth import get_current_user, llm_allowed, session_user, start_session
+from api.auth import get_current_user, llm_allowed, save_timezone, session_user, start_session
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -49,15 +49,25 @@ def google_login(req: GoogleLoginRequest, request: Request, db: Session = Depend
     if not sub or not email or not claims.get("email_verified"):
         raise HTTPException(status_code=401, detail="Google account email is not verified")
 
-    # Accounts are keyed by Google's stable account id, never merged by email.
+    # Accounts are keyed by Google's stable account id. The only email-based match is
+    # claiming a pre-Google account that has never been linked (google_sub is NULL);
+    # Google has verified the email, so the signer-in owns that address.
     user = db.query(User).filter(User.google_sub == sub).first()
     if user:
         if user.email != email and not _email_taken(db, email, exclude_user_id=user.id):
             user.email = email
             db.commit()
     else:
-        if _email_taken(db, email):
+        existing = db.query(User).filter(func.lower(User.email) == email.lower()).first()
+        if existing and existing.google_sub is None:
+            existing.google_sub = sub
+            db.commit()
+            user = existing
+        elif existing:
+            # Email belongs to an account already linked to a different Google account.
             raise HTTPException(status_code=409, detail="An account with this email already exists")
+
+    if user is None:
         user = User(
             id=str(uuid.uuid4()),
             google_sub=sub,
@@ -69,6 +79,7 @@ def google_login(req: GoogleLoginRequest, request: Request, db: Session = Depend
         db.commit()
         db.refresh(user)
 
+    save_timezone(request, user, db)
     start_session(request, user)
     return _user_out(user)
 

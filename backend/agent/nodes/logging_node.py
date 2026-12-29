@@ -101,9 +101,7 @@ def run(state: AgentState) -> AgentState:
     )
 
     # Build workout plan context so agent knows what each day's workout contains
-    current_plan = state.get("current_plan", {})
-    # Handle both flat (DB-loaded) and nested (in-session after planning node) shapes
-    workout_days = current_plan.get("workout_plan", current_plan)
+    workout_days = state.get("current_plan", {}).get("workout_plan", {})
     workout_plan_context = ""
     plan_lines = []
     for day, day_data in workout_days.items():
@@ -124,7 +122,7 @@ def run(state: AgentState) -> AgentState:
     conversation_history = format_message_history(state.get("messages", []))
     conversation_context = f"Recent conversation:\n{conversation_history}\n" if conversation_history else ""
 
-    today = date.today()
+    today = date.fromisoformat(state["today"])
     context = (
         f"{conversation_context}"
         f"{_date_reference(today)}"

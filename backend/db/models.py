@@ -19,6 +19,7 @@ class User(Base):
     google_sub = Column(String, unique=True, nullable=True)  # Google account id ("sub" claim); sign-in key
     # Stored in the session cookie; bumping it on logout invalidates every existing cookie for this user.
     session_version = Column(Integer, nullable=False, default=1, server_default="1")
+    timezone = Column(String, nullable=True)  # IANA name from the browser; None means UTC
     goal = Column(JSONB, default=dict)  # {"target_weight": 170, "timeline_weeks": 12, "activity_level": "moderate"}
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
